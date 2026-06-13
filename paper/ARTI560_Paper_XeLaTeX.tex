@@ -1,0 +1,461 @@
+\documentclass[conference]{IEEEtran}
+
+% ── XeLaTeX + Polyglossia for native Arabic support ──────────────────────────
+\usepackage{fontspec}
+\usepackage{polyglossia}
+\setmainlanguage{english}
+\setotherlanguage{arabic}
+\newfontfamily\arabicfont[Script=Arabic, Scale=1.1]{Amiri}
+% NOTE: Amiri is a high-quality Arabic font available in most TeX distributions.
+% If unavailable, replace with: {Arial} or {Times New Roman}
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage{url}
+\usepackage{hyperref}
+
+\def\BibTeX{{\rm B\kern-.05em{\sc i\kern-.025em b}\kern-.08em
+    T\kern-.1667em\lower.7ex\hbox{E}\kern-.125emX}}
+
+% Helper: inline Arabic text (right-to-left, Arabic font)
+\newcommand{\AR}[1]{\textarabic{#1}}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{document}
+
+\title{Bilingual Arabic--English Scene Captioning for Assistive Wearable Vision:\\
+A Direct Fine-Tuning Approach vs.\ Translation Pipelines}
+
+\author{
+\IEEEauthorblockN{
+Abdulrhman Alshehri\IEEEauthorrefmark{1},
+Mohammed Kamal\IEEEauthorrefmark{1},
+Faisal Alotaibi\IEEEauthorrefmark{1},
+Saud Rawdhan\IEEEauthorrefmark{1},
+Ahmed Alakhdar\IEEEauthorrefmark{1}
+}
+\IEEEauthorblockA{\IEEEauthorrefmark{1}
+Department of Computer Engineering,
+Imam Abdulrahman Bin Faisal University,
+P.O.\ Box 1982, Dammam 31441, Saudi Arabia\\
+\{2220006250, 2220004360, 2220002478, 2220000306, 2220006501\}@iau.edu.sa
+}
+}
+
+\maketitle
+
+% ─────────────────────────────────────────────────────────────────────────────
+\begin{abstract}
+Visually impaired individuals in Arabic-speaking regions are underserved
+by existing scene captioning systems, which predominantly produce English
+output. In this paper, we investigate whether direct fine-tuning of a
+vision-language model on Arabic caption data produces higher-quality
+Arabic scene descriptions than translating English captions post-hoc. We
+fine-tune BLIP-2 (OPT-2.7B)~\cite{li2023blip2} using Low-Rank
+Adaptation (LoRA)~\cite{hu2022lora} on the Flickr8k-Arabic
+dataset~\cite{eljundi2017arabic} and compare against an English
+BLIP-2 + Helsinki-NLP machine translation baseline. Our fine-tuned
+model achieves BLEU-1 of \textbf{32.89\%} and BLEU-4 of \textbf{7.18\%},
+outperforming the translation baseline by 10.73 and 2.48 percentage
+points respectively. The baseline achieves higher ROUGE-L (37.66\%
+vs.\ 30.76\%), reflecting the fluency advantage of full-sentence
+translation. Results demonstrate that direct Arabic fine-tuning produces
+captions with stronger lexical alignment to human references, while a
+trade-off in sentence-level recall motivates future work on joint
+optimization.
+\end{abstract}
+
+\begin{IEEEkeywords}
+image captioning, Arabic NLP, vision-language models, BLIP-2, LoRA,
+assistive technology, wearable vision
+\end{IEEEkeywords}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Introduction}
+
+Automatic image captioning---the task of generating natural language
+descriptions of visual scenes---has broad applications in assistive
+technology for visually impaired users~\cite{vinyals2015show}. While
+state-of-the-art vision-language models such as
+BLIP-2~\cite{li2023blip2} generate high-quality English captions,
+Arabic-speaking users remain largely underserved. Arabic is the native
+language of over 400 million speakers, yet publicly available Arabic
+captioning systems are scarce and often rely on translating English
+outputs---a process that introduces morphological errors, loses
+contextual nuance, and fails to reflect natural Arabic expression.
+
+This paper addresses the question: \textit{does fine-tuning a
+vision-language model directly on Arabic caption data outperform
+translating English captions into Arabic?} We target wearable assistive
+vision as our application domain, motivated by the growing availability
+of smart glasses and head-mounted cameras that could provide real-time
+scene narration for visually impaired users in Arabic-speaking regions,
+where accessible assistive technology remains limited.
+
+The main contributions of this work are:
+\begin{itemize}
+  \item A systematic comparison of direct Arabic fine-tuning
+        vs.\ translation-based captioning under identical experimental
+        conditions, evaluated on 810 test images with three reference
+        captions each.
+  \item LoRA-based efficient fine-tuning of BLIP-2 on Flickr8k-Arabic,
+        achieving competitive captioning performance with only 0.14\%
+        trainable parameters (5.24M of 3.75B).
+  \item Analysis of the trade-off between BLEU-based lexical precision
+        and ROUGE-L sentence recall, providing insight into when direct
+        fine-tuning is preferable to translation pipelines for
+        low-resource Arabic captioning.
+\end{itemize}
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Related Work}
+
+\subsection{Image Captioning}
+Early captioning systems combined CNN encoders with LSTM
+decoders~\cite{vinyals2015show}. The introduction of attention
+mechanisms~\cite{xu2015attend} improved spatial grounding.
+Transformer-based models set new benchmarks with cross-modal
+pretraining. BLIP-2~\cite{li2023blip2} advances this further with a
+lightweight Querying Transformer (Q-Former) that bridges frozen vision
+encoders and large language models, achieving state-of-the-art results
+with minimal task-specific parameters.
+
+\subsection{Arabic NLP and Captioning}
+Arabic presents unique challenges for NLP: rich morphology,
+right-to-left script, and dialectal variation. The Flickr8k-Arabic
+dataset~\cite{eljundi2017arabic} was among the first large-scale Arabic
+image caption corpora, providing human-written captions in Modern
+Standard Arabic. Subsequent work employed CNN-LSTM models on this
+dataset but did not leverage modern vision-language pretraining. To the
+best of our knowledge, no prior work fine-tunes BLIP-2 specifically for
+direct Arabic caption generation.
+
+\subsection{Parameter-Efficient Fine-Tuning}
+Low-Rank Adaptation (LoRA)~\cite{hu2022lora} reduces the number of
+trainable parameters by decomposing weight updates into low-rank
+matrices, enabling fine-tuning of large language models on consumer
+hardware. Combined with 8-bit quantization~\cite{dettmers2022llm},
+this approach makes billion-parameter model adaptation accessible
+without full fine-tuning infrastructure.
+
+\subsection{Research Gap}
+Existing Arabic captioning systems either use outdated architectures or
+rely on translation pipelines. No prior work systematically compares
+direct Arabic fine-tuning of a modern vision-language model against a
+translation baseline under identical evaluation conditions on the same
+test set.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Methodology}
+
+\subsection{System Overview}
+Our pipeline consists of three components: (1) a frozen ViT-L/14 visual
+encoder, (2) a Q-Former bridge module, and (3) an OPT-2.7B language
+decoder adapted for Arabic generation via LoRA. Input images are
+processed by the visual encoder to extract patch-level features, which
+are compressed by the Q-Former into 32 fixed-length query embeddings,
+then decoded by the language model into Arabic captions.
+
+\subsection{Base Model}
+We use BLIP-2 with OPT-2.7B (\texttt{Salesforce/blip2-opt-2.7b}) as
+our backbone. The ViT-L/14 visual encoder and Q-Former weights are
+frozen throughout fine-tuning. Only the OPT language decoder is adapted.
+
+\subsection{LoRA Fine-Tuning}
+Full fine-tuning of a 3.75B-parameter model is computationally
+prohibitive. We apply Low-Rank Adaptation (LoRA)~\cite{hu2022lora} to
+the query and value projection matrices (\texttt{q\_proj},
+\texttt{v\_proj}) of the OPT decoder's self-attention layers. The
+adapted weight update for a layer $W_0 \in \mathbb{R}^{d \times k}$ is:
+\begin{equation}
+  W = W_0 + \Delta W = W_0 + BA,
+\end{equation}
+where $B \in \mathbb{R}^{d \times r}$, $A \in \mathbb{R}^{r \times k}$,
+and rank $r \ll \min(d, k)$. We use $r = 16$, $\alpha = 32$, and
+dropout $= 0.05$, yielding 5,242,880 trainable parameters (0.14\% of
+total). The model is loaded in 8-bit quantization via
+bitsandbytes~\cite{dettmers2022llm} to reduce GPU memory requirements.
+
+\subsection{Training Configuration}
+Table~\ref{tab:hyperparams} summarizes the training hyperparameters.
+
+\begin{table}[h]
+\caption{Training Hyperparameters}
+\label{tab:hyperparams}
+\centering
+\begin{tabular}{ll}
+\toprule
+\textbf{Hyperparameter} & \textbf{Value} \\
+\midrule
+Base model              & blip2-opt-2.7b \\
+LoRA rank ($r$)         & 16 \\
+LoRA alpha ($\alpha$)   & 32 \\
+Target modules          & q\_proj, v\_proj \\
+Trainable parameters    & 5.24M (0.14\%) \\
+Batch size              & 4 \\
+Max caption length      & 128 tokens \\
+Optimizer               & AdamW \\
+Learning rate           & $2 \times 10^{-4}$ \\
+LR scheduler            & Cosine annealing \\
+Epochs                  & 5 \\
+Hardware                & NVIDIA H100 (80\,GB) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Baseline: Translation Pipeline}
+Our baseline generates English captions using the frozen pretrained
+BLIP-2 model (no fine-tuning), then translates them to Arabic using
+the Helsinki-NLP \texttt{opus-mt-en-ar} neural machine translation
+model~\cite{helsinki2020opus}. This represents a practical, widely
+applicable approach to multilingual captioning that requires no Arabic
+training data, making it a strong and fair comparison point.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Dataset}
+
+\subsection{Flickr8k-Arabic}
+We use the Flickr8k-Arabic dataset~\cite{eljundi2017arabic}, a
+human-annotated corpus providing Modern Standard Arabic captions for
+Flickr images. From the full dataset of 24,273 captions across 8,091
+images, we use three captions per image. Captions were written by
+native Arabic speakers and cover diverse everyday scenes including
+people, animals, sports, and outdoor environments.
+
+\subsection{Data Splits}
+Table~\ref{tab:splits} shows our train/validation/test partitioning
+using an 80/10/10 split stratified at the image level to prevent data
+leakage.
+
+\begin{table}[h]
+\caption{Dataset Splits (Flickr8k-Arabic)}
+\label{tab:splits}
+\centering
+\begin{tabular}{lrr}
+\toprule
+\textbf{Split} & \textbf{Images} & \textbf{Captions} \\
+\midrule
+Train          & 6,472           & 19,416 \\
+Validation     &   809           &  2,427 \\
+Test           &   810           &  2,430 \\
+\midrule
+\textbf{Total} & \textbf{8,091}  & \textbf{24,273} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Caption Statistics}
+Arabic captions follow a near-normal length distribution with a mean
+of 7.4 words per caption (standard deviation 2.59), ranging from 1 to
+26 words. The distribution is consistent across all splits, confirming
+that the image-level stratification preserves caption diversity.
+
+\subsection{Preprocessing}
+Images are resized to $224 \times 224$ pixels and normalized using the
+BLIP-2 image processor statistics. Captions are tokenized using the
+OPT tokenizer with right-to-left Unicode text preserved. Captions
+exceeding 128 tokens are truncated; shorter captions are padded to the
+maximum length with padding tokens masked out in the loss computation
+(labels set to $-100$).
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Experiments \& Evaluation}
+
+\subsection{Automatic Metrics}
+We evaluate generated captions against ground truth references using
+two standard metrics: \textbf{BLEU}~\cite{papineni2002bleu} (B-1
+through B-4) measures $n$-gram precision overlap between generated and
+reference captions; \textbf{ROUGE-L}~\cite{lin2004rouge} measures the
+longest common subsequence between generated and reference captions,
+capturing sentence-level recall. Prior to metric computation, Arabic
+text is tokenized using a Unicode-aware regex tokenizer to account for
+Arabic morphological boundaries, since whitespace tokenization alone
+underestimates lexical overlap. All metrics are computed on 810 unique
+test images with three reference captions each.
+
+\subsection{Training Convergence}
+Table~\ref{tab:training} shows training and validation loss across five
+epochs. Both losses decrease monotonically with no evidence of
+overfitting, confirming that the LoRA adaptation generalizes beyond the
+training set.
+
+\begin{table}[h]
+\caption{Training and Validation Loss per Epoch}
+\label{tab:training}
+\centering
+\begin{tabular}{ccc}
+\toprule
+\textbf{Epoch} & \textbf{Train Loss} & \textbf{Val Loss} \\
+\midrule
+1 & 0.455 & 0.462 \\
+2 & 0.425 & 0.442 \\
+3 & 0.410 & 0.433 \\
+4 & 0.389 & 0.425 \\
+5 & \textbf{0.370} & \textbf{0.418} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Quantitative Results}
+
+\begin{table}[h]
+\caption{Automatic Evaluation Results on Test Set (810 images)}
+\label{tab:auto_results}
+\centering
+\begin{tabular}{lcccc}
+\toprule
+\textbf{System} & \textbf{BLEU-1} & \textbf{BLEU-2} &
+\textbf{BLEU-4} & \textbf{ROUGE-L} \\
+\midrule
+BLIP-2 + Translation   & 22.16 & 8.39 & 4.70 & \textbf{37.66} \\
+Ours (LoRA fine-tuned) & \textbf{32.89} & \textbf{12.21} &
+\textbf{7.18} & 30.76 \\
+\bottomrule
+\multicolumn{5}{l}{\small All values in \%. Bold = best per metric.}
+\end{tabular}
+\end{table}
+
+Our fine-tuned model outperforms the translation baseline on all BLEU
+metrics: +10.73\% on BLEU-1, +3.82\% on BLEU-2, and +2.48\% on
+BLEU-4. These gains indicate that direct Arabic fine-tuning produces
+captions with stronger word-level and phrase-level alignment to
+human-written references. The baseline achieves higher ROUGE-L
+(37.66\% vs.\ 30.76\%), reflecting the advantage of full-sentence
+neural translation in preserving sequential phrase structure. This
+trade-off is consistent with the known behavior of translation
+systems, which produce grammatically complete sentences that score
+well on recall-oriented metrics, versus generative models that
+optimize for token-level probability matching against training
+references.
+
+\subsection{Qualitative Analysis}
+
+Table~\ref{tab:qualitative} presents representative output examples
+comparing both systems against human reference captions. Arabic text
+is rendered right-to-left using the Amiri typeface.
+
+\begin{table}[h]
+\caption{Qualitative Comparison of Generated Captions}
+\label{tab:qualitative}
+\centering
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{p{0.8cm}p{3.1cm}p{3.1cm}}
+\toprule
+ & \textbf{Baseline (Translate)} & \textbf{Ours (LoRA)} \\
+\midrule
+\textbf{Ref.} &
+\multicolumn{2}{p{6.4cm}}{\raggedleft
+\AR{رجل ورضيع في قوارب الكاياك الصفراء على الماء}} \\
+\textbf{Out.} &
+\raggedleft\AR{رجل وطفل يجلسان في قارب} &
+\raggedleft\AR{رجل وفتاة يجدفان على قوارب الكاياك الصفراء} \\
+\midrule
+\textbf{Ref.} &
+\multicolumn{2}{p{6.4cm}}{\raggedleft
+\AR{زوجان يجلسان على العشب مع رضيع وعربة أطفال}} \\
+\textbf{Out.} &
+\raggedleft\AR{رجل وامرأة يجلسان على مقعد} &
+\raggedleft\AR{زوجان يجلسان على أريكة بجانب نافذة} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In the first example, our model correctly identifies the yellow kayaks
+and the paddling action, while the baseline produces a generic boat
+description. In the second example, both systems identify the couple;
+the baseline misses the outdoor setting, while our model substitutes a
+sofa for the grass---indicating the visual encoder attends well to
+human subjects but sometimes misidentifies background context.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\section{Conclusions}
+
+In this paper, we presented a systematic comparison of direct Arabic
+fine-tuning versus translation-based captioning for assistive wearable
+vision. Fine-tuning BLIP-2 via LoRA on the Flickr8k-Arabic dataset
+achieves BLEU-4 of 7.18\% and BLEU-1 of 32.89\%, outperforming the
+Helsinki-NLP translation baseline by 2.48 and 10.73 percentage points
+respectively on BLEU metrics. The translation baseline achieves higher
+ROUGE-L (37.66\% vs.\ 30.76\%), demonstrating that translation
+preserves sentence-level structure at the cost of lexical precision.
+These results suggest that direct fine-tuning is preferable when
+word-level accuracy and Arabic-specific vocabulary are priorities,
+while translation pipelines retain advantages in sentence fluency.
+
+\textit{Limitations.} The Flickr8k-Arabic dataset uses Modern Standard
+Arabic; dialectal variation common in Gulf Arabic is not addressed.
+Automatic metrics such as BLEU may underestimate caption quality due
+to Arabic morphological richness, where morphological variants of the
+same root receive zero overlap credit. The baseline translator
+(Helsinki-NLP opus-mt-en-ar) is a lightweight model; a stronger
+translator could narrow the ROUGE-L gap.
+
+\textit{Future Work.} We plan to: (1) extend the evaluation with a
+structured human assessment protocol covering fluency, accuracy, and
+cultural appropriateness conducted by native Arabic--English bilingual
+evaluators; (2) integrate the captioning pipeline into wearable
+hardware with Arabic TTS output; (3) explore dialect-aware fine-tuning
+for Gulf Arabic speakers; and (4) evaluate on egocentric video streams
+to assess real-world assistive deployment readiness.
+
+% ─────────────────────────────────────────────────────────────────────────────
+\bibliographystyle{IEEEtran}
+\begin{thebibliography}{00}
+
+\bibitem{li2023blip2}
+J.~Li, D.~Li, S.~Savarese, and S.~Hoi,
+``BLIP-2: Bootstrapping Language-Image Pre-training with Frozen Image
+Encoders and Large Language Models,''
+in \textit{Proc. ICML}, 2023.
+
+\bibitem{hu2022lora}
+E.~J.~Hu, Y.~Shen, P.~Wallis, Z.~Allen-Zhu, Y.~Li, S.~Wang, L.~Wang,
+and W.~Chen,
+``LoRA: Low-Rank Adaptation of Large Language Models,''
+in \textit{Proc. ICLR}, 2022.
+
+\bibitem{eljundi2017arabic}
+O.~El~Jundi, C.~Lam, M.~Ghassem-Sani, and N.~Habash,
+``Arabic Image Captioning,''
+in \textit{Proc. ACM Multimedia (MM)}, 2017.
+
+\bibitem{vinyals2015show}
+O.~Vinyals, A.~Toshev, S.~Bengio, and D.~Erhan,
+``Show and Tell: A Neural Image Caption Generator,''
+in \textit{Proc. CVPR}, 2015, pp.~3156--3164.
+
+\bibitem{xu2015attend}
+K.~Xu \textit{et al.},
+``Show, Attend and Tell: Neural Image Caption Generation with Visual
+Attention,''
+in \textit{Proc. ICML}, 2015.
+
+\bibitem{papineni2002bleu}
+K.~Papineni, S.~Roukos, T.~Ward, and W.-J.~Zhu,
+``BLEU: A Method for Automatic Evaluation of Machine Translation,''
+in \textit{Proc. ACL}, 2002, pp.~311--318.
+
+\bibitem{lin2004rouge}
+C.-Y.~Lin,
+``ROUGE: A Package for Automatic Evaluation of Summaries,''
+in \textit{Proc. ACL Workshop on Text Summarization}, 2004.
+
+\bibitem{helsinki2020opus}
+J.~Tiedemann and S.~Thottingal,
+``OPUS-MT --- Building Open Translation Services for the World,''
+in \textit{Proc. EAMT}, 2020.
+
+\bibitem{dettmers2022llm}
+T.~Dettmers, M.~Lewis, Y.~Belkada, and L.~Zettlemoyer,
+``LLM.int8(): 8-bit Matrix Multiplication for Transformers at Scale,''
+in \textit{Proc. NeurIPS}, 2022.
+
+\end{thebibliography}
+
+\end{document}
